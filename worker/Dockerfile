@@ -8,7 +8,5 @@ WORKDIR /app
 COPY --from=builder /install /usr/local
 COPY . .
 
-RUN adduser --disabled-password --gecos "" appuser
-USER appuser
-
+# ПРОБЛЕМА: нет инструкции USER — worker работает от root.
 CMD ["python", "worker.py"]
