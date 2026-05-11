@@ -26,8 +26,12 @@ services:
       - backend
       - frontend-net
     restart: unless-stopped
-    # ПРОБЛЕМА: нет ресурсных лимитов — сервис может съесть весь RAM и CPU хоста.
-    # Правильно: добавить deploy.resources.limits с cpus и memory.
+    # ИСПРАВЛЕНО: добавлены ресурсные лимиты — сервис ограничен в CPU и памяти.
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
 
   worker:
     build: ./worker
@@ -38,7 +42,12 @@ services:
     networks:
       - backend
     restart: unless-stopped
-    # ПРОБЛЕМА: нет ресурсных лимитов.
+    # ИСПРАВЛЕНО: добавлены ресурсные лимиты для worker.
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
 
   frontend:
     build: ./frontend
