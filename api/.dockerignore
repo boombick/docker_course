@@ -1,0 +1,7 @@
+# ИСПРАВЛЕНО: добавлен .dockerignore — в образ не попадут __pycache__, .git, .env.
+__pycache__
+*.pyc
+*.pyo
+.git
+.env
+.venv
