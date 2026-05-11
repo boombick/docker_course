@@ -1,3 +1,6 @@
+# ПРОБЛЕМА: все сервисы в одной сети default.
+# frontend может напрямую достучаться до postgres — нарушение изоляции.
+# Правильно: две сети — backend (api+worker+postgres) и frontend-net (api+frontend).
 services:
   postgres:
     image: postgres:16-alpine
@@ -8,8 +11,10 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
       interval: 5s
       retries: 5
-    networks:
-      - backend
+    # ПРОБЛЕМА: порт postgres торчит наружу — 5432:5432.
+    # Наружу должен быть доступен только frontend.
+    ports:
+      - "5432:5432"
     restart: unless-stopped
 
   api:
@@ -22,9 +27,9 @@ services:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
       interval: 5s
       retries: 5
-    networks:
-      - backend
-      - frontend-net
+    # ПРОБЛЕМА: порт api торчит наружу — 8000:8000.
+    ports:
+      - "8000:8000"
     restart: unless-stopped
     deploy:
       resources:
@@ -38,8 +43,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    networks:
-      - backend
     restart: unless-stopped
     deploy:
       resources:
@@ -54,13 +57,7 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    networks:
-      - frontend-net
     restart: unless-stopped
-
-networks:
-  backend:
-  frontend-net:
 
 volumes:
   postgres_data:
