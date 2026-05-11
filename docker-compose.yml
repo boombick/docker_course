@@ -1,42 +1,37 @@
 services:
   postgres:
     image: postgres:16-alpine
-    # ПРОБЛЕМА: секреты захардкожены прямо в compose-файле.
-    # Compose-файл коммитится в git — пароль попадает в историю коммитов.
-    # Правильно: вынести в .env файл, в compose использовать ${POSTGRES_PASSWORD}.
-    environment:
-      POSTGRES_DB: shop
-      POSTGRES_USER: shop
-      POSTGRES_PASSWORD: supersecret
+    # ИСПРАВЛЕНО: секреты вынесены в .env файл.
+    # Compose автоматически подставляет значения из .env.
+    env_file: .env
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U shop"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
       interval: 5s
       retries: 5
     networks:
       - backend
-    # ПРОБЛЕМА: нет restart policy. При падении контейнер не перезапускается.
-    # Правильно: добавить restart: unless-stopped.
+    # ИСПРАВЛЕНО: добавлен restart: unless-stopped — контейнер перезапускается при падении.
+    restart: unless-stopped
 
   api:
     build: ./api
-    environment:
-      POSTGRES_DB: shop
-      POSTGRES_USER: shop
-      POSTGRES_PASSWORD: supersecret
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
+    env_file: .env
     depends_on:
       postgres:
         condition: service_healthy
-    # ПРОБЛЕМА: нет healthcheck у api.
-    # frontend стартует с depends_on: api без condition — не ждёт готовности api.
-    # Результат: frontend может стартовать раньше api и получать ошибки при запросах.
-    # Правильно: добавить healthcheck для api, depends_on с condition: service_healthy.
+    # ИСПРАВЛЕНО: добавлен healthcheck для api.
+    # Теперь frontend с condition: service_healthy дождётся готовности api.
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 5s
+      retries: 5
     networks:
       - backend
       - frontend-net
+    # ИСПРАВЛЕНО: добавлен restart: unless-stopped.
+    restart: unless-stopped
     deploy:
       resources:
         limits:
@@ -45,17 +40,14 @@ services:
 
   worker:
     build: ./worker
-    environment:
-      POSTGRES_DB: shop
-      POSTGRES_USER: shop
-      POSTGRES_PASSWORD: supersecret
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
+    env_file: .env
     depends_on:
       postgres:
         condition: service_healthy
     networks:
       - backend
+    # ИСПРАВЛЕНО: добавлен restart: unless-stopped.
+    restart: unless-stopped
     deploy:
       resources:
         limits:
@@ -66,11 +58,14 @@ services:
     build: ./frontend
     ports:
       - "3000:80"
-    # ПРОБЛЕМА: depends_on без condition — не ждёт готовности api.
+    # ИСПРАВЛЕНО: depends_on с condition: service_healthy — ждёт готовности api.
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     networks:
       - frontend-net
+    # ИСПРАВЛЕНО: добавлен restart: unless-stopped.
+    restart: unless-stopped
 
 networks:
   backend:
