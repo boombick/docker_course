@@ -1,0 +1,109 @@
+# CI/CD Pipeline для docker-shop
+# Запускается при push в main и при создании pull_request в main.
+# Этапы: сборка образов → smoke-тест → push в Docker Hub (только для push в main).
+name: Docker CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ──────────────────────────────────────────────────────────────────────
+  # Job 1: Сборка и тестирование
+  # Собирает все три образа и запускает smoke-тест через docker compose.
+  # ──────────────────────────────────────────────────────────────────────
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      # Получаем исходный код репозитория
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Настраиваем Docker Buildx для расширенных возможностей сборки
+      # (кэширование слоёв, multi-platform builds)
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Кэшируем слои Docker между запусками workflow.
+      # Ключ — хэш всех Dockerfile, чтобы кэш инвалидировался при изменении сборки.
+      - name: Cache Docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-${{ hashFiles('**/Dockerfile') }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-
+
+      # Собираем образ api с тегом для тестирования
+      - name: Build api image
+        run: docker build -t shop-api:test ./api
+
+      # Собираем образ worker
+      - name: Build worker image
+        run: docker build -t shop-worker:test ./worker
+
+      # Собираем образ frontend
+      - name: Build frontend image
+        run: docker build -t shop-frontend:test ./frontend
+
+      # Smoke-тест: поднимаем все сервисы, ждём 10 секунд,
+      # проверяем что api отвечает на /health, затем останавливаем.
+      # Используем .env.example как файл окружения для compose.
+      - name: Smoke test
+        run: |
+          cp .env.example .env
+          docker compose up -d
+          sleep 10
+          curl -f http://localhost:3000/api/health || (docker compose logs && exit 1)
+          docker compose down
+
+  # ──────────────────────────────────────────────────────────────────────
+  # Job 2: Push в Docker Hub
+  # Запускается только после успешного build-and-test и только при push в main.
+  # Собирает и пушит образы с тегами latest и git SHA.
+  # ──────────────────────────────────────────────────────────────────────
+  push-to-registry:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Логинимся в Docker Hub используя secrets из репозитория.
+      # DOCKERHUB_USERNAME и DOCKERHUB_TOKEN нужно добавить в Settings → Secrets.
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Собираем и пушим api с двумя тегами: latest и короткий SHA коммита.
+      - name: Build and push api
+        uses: docker/build-push-action@v5
+        with:
+          context: ./api
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/shop-api:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/shop-api:${{ github.sha }}
+
+      # Собираем и пушим worker
+      - name: Build and push worker
+        uses: docker/build-push-action@v5
+        with:
+          context: ./worker
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/shop-worker:latest
+
+      # Собираем и пушим frontend
+      - name: Build and push frontend
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/shop-frontend:latest
